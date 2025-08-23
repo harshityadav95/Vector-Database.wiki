@@ -139,3 +139,86 @@ Now that your Milvus instance is running on Azure and is accessible via a public
       * **Implement Authentication**: Configure Milvus to require a username and password for access.
       * **Restrict IP Access**: If your Streamlit application runs from a static IP, you can configure Azure Network Security Groups (NSGs) to only allow traffic from that specific IP address, further securing the deployment.
   * **Scalability**: Milvus's distributed nature allows it to scale horizontally. You can add more nodes to your AKS cluster and increase the replicas of Milvus components to handle higher loads for both data ingestion and vector search.
+
+Running `helm upgrade` with `--set service.type=LoadBalancer` only changes how the Milvus service is exposed, it doesn't enable or manage user authentication. To add a username and password, or change existing ones, you need to enable authentication through the Milvus Helm chart's configuration. This is done by modifying the `values.yaml` file and then running a **`helm upgrade`** command with the new configuration.
+
+-----
+
+### Step-by-Step Instructions
+
+#### 1\. Enable Authentication
+
+First, you need to tell Milvus to enable its authentication feature. You can't do this directly with the `--set` flag for a single value. Instead, you should create a separate `milvus-auth.yaml` file.
+
+  * **Create the `milvus-auth.yaml` file**: This file will contain the configuration to enable security.
+
+    ```yaml
+    extraConfigFiles:
+      user.yaml: |+
+        common:
+          security:
+            authorizationEnabled: true
+    ```
+
+    This tells the Helm chart to inject a configuration into Milvus that turns on authentication.
+
+  * **Upgrade your Helm deployment**: Use the `helm upgrade` command with the `-f` flag to apply this new configuration file.
+
+    ```bash
+    helm upgrade my-milvus milvus/milvus --reuse-values -f milvus-auth.yaml
+    ```
+
+    The `--reuse-values` flag is crucial as it preserves all your previous configurations (like the `LoadBalancer` service type) while applying the new authentication settings.
+
+After the upgrade is complete, Milvus will restart its components. During this process, it will automatically create a default **`root`** user with the password **`Milvus`**.
+
+-----
+
+#### 2\. Change the Default Credentials
+
+For security, you must immediately change the default `root` password. You can do this using the Milvus REST API. Your local Streamlit app or a command-line tool like `curl` can be used.
+
+**API Endpoint:** `/v2/vectordb/users/update_password`
+
+**Example `curl` command:**
+You'll need to authenticate with the default `root:Milvus` credentials. The authorization token is created by base64-encoding `root:Milvus`.
+
+```bash
+curl --request POST \
+  --url "http://<your-milvus-host>:19530/v2/vectordb/users/update_password" \
+  --header 'accept: application/json' \
+  --header 'Authorization: Bearer root:Milvus' \
+  --header 'content-type: application/json' \
+  --data-raw '{
+    "userName": "root",
+    "oldPassword": "Milvus",
+    "newPassword": "your_new_secure_password"
+  }'
+```
+
+Remember to replace `<your-milvus-host>` with the public IP address of your Milvus proxy service.
+
+-----
+
+#### 3\. Create a New User (Recommended)
+
+It is best practice to create a new, non-root user for your application and then use those credentials.
+
+**API Endpoint:** `/v2/vectordb/users/create`
+
+**Example `curl` command to create a new user:**
+You must be authenticated as `root` to create new users.
+
+```bash
+curl --request POST \
+  --url "http://<your-milvus-host>:19530/v2/vectordb/users/create" \
+  --header 'accept: application/json' \
+  --header 'Authorization: Bearer root:your_new_secure_password' \
+  --header 'content-type: application/json' \
+  --data-raw '{
+    "userName": "my_app_user",
+    "password": "my_app_secure_password"
+  }'
+```
+
+After creating the user, you can then use `my_app_user` and `my_app_secure_password` to authenticate all future requests from your Streamlit application, allowing you to avoid using the `root` account.
